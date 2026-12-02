@@ -1,4 +1,4 @@
-## Interface: 120100, 120105, 16001
+## Interface: 120100, 120105, 120107, 16001
 ## Title: Lucky's Utils
 ## Notes: Shared Library for Lucky Phil's Addons
 ## Version: 1.24.0
