@@ -1,3 +1,8 @@
+## [1.24.1] - 2026-12-02
+
+### Changed
+- Interface version 120107 added to the `.toc`. `VersionGate` MINOR is 36.
+
 ## [1.24.0] - 2026-11-08
 
 ### Added
