@@ -70,6 +70,17 @@ local function prepareRow(group, opts, valueField, changeField)
         "settings row: label is required" .. (opts.key and (" (key " .. tostring(opts.key) .. ")") or ""))
     if type(opts.parent) == "table" then opts.parent = opts.parent.label end
 
+    -- Depth drives the indent, and a NEW badge covers everything nested under
+    -- it so a new feature's own options are not each flagged again.
+    group.rowInfo = group.rowInfo or {}
+    local parentInfo = opts.parent and group.rowInfo[opts.parent]
+    opts.depth = parentInfo and parentInfo.depth + 1 or (opts.parent and 1 or 0)
+    opts.coveredByNew = parentInfo and parentInfo.newCovers or false
+    group.rowInfo[opts.label] = {
+        depth     = opts.depth,
+        newCovers = opts.coveredByNew or isVersionRecent(group.panel, opts.since),
+    }
+
     local store = opts.db or group.db or group.panel.db
     if store and opts.key and valueField then
         local key, after = opts.key, opts[changeField]
@@ -110,9 +121,9 @@ end
 
 -- NEW marks a setting added recently, WIP one still being built. A row can
 -- carry both, so each badge anchors to whatever went before it.
-local function makeBadges(panel, row, anchor, opts)
+local function makeBadges(group, row, anchor, opts)
     local last = anchor
-    if isVersionRecent(panel, opts.since) then
+    if isVersionRecent(group.panel, opts.since) and not opts.coveredByNew then
         last = makeBadge(row, last, S.badgeNew, R.accentLight)
     end
     if opts.wip then
@@ -257,8 +268,14 @@ end
 local WARN_ICON_SIZE = 14
 local WARN_ICON_GAP  = 6
 
+local ROW_INDENT, NEST_STEP = 14, 16
+
+local function nestDepth(opts)
+    return opts.depth or (opts.parent and 1 or 0)
+end
+
 local function baseIndent(opts)
-    return opts.parent and 30 or 14
+    return ROW_INDENT + NEST_STEP * nestDepth(opts)
 end
 
 -- The art is white, so the colour is applied here. It is a button rather than a
@@ -307,12 +324,12 @@ local function makeRow(group, opts, height)
     hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
     hl:Hide()
 
-    -- Child indent: left rule
-    if opts.parent then
+    -- Full row height, so the rules of consecutive children join into one line.
+    for level = 1, nestDepth(opts) do
         local leftRule = row:CreateTexture(nil, "BORDER")
         leftRule:SetWidth(2)
-        leftRule:SetPoint("TOPLEFT", 16, -4)
-        leftRule:SetPoint("BOTTOMLEFT", 16, 4)
+        leftRule:SetPoint("TOPLEFT", NEST_STEP * level, 0)
+        leftRule:SetPoint("BOTTOMLEFT", NEST_STEP * level, 0)
         leftRule:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.20)
     end
 
@@ -353,7 +370,7 @@ function RichGroup:Toggle(opts)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local setting = {
         type      = "Toggle",
@@ -415,7 +432,7 @@ function RichGroup:Slider(opts)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local initialValue = resolveValue(opts.value)
 
@@ -500,7 +517,7 @@ function RichGroup:MultiSelect(opts)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local dd = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
     dd:SetWidth(opts.width or 160)
@@ -598,7 +615,7 @@ function RichGroup:Select(opts)
         dd:SetPoint("RIGHT", -8, 0)
     end
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local function labelFor(key)
         for _, o in ipairs(opts.options) do
@@ -670,7 +687,7 @@ function RichGroup:Button(opts)
     btn:SetText(opts.label)
     btn:SetScript("OnClick", function() if opts.onClick then opts.onClick() end end)
 
-    makeBadges(self.panel, row, btn, opts)
+    makeBadges(self, row, btn, opts)
 
     local setting = {
         type      = "Button",
@@ -697,6 +714,87 @@ function RichGroup:Button(opts)
     end
 
     attachHover(setting, self, { btn })
+    return self
+end
+
+-- ─── Color (a swatch that opens the colour picker) ───────────────────────────
+-- `value` is an { r, g, b } table or a zero-arg function returning one. The
+-- swatch sits in the checkbox column. onChanged gets a fresh table on every
+-- change, and the colour from before if the picker is cancelled.
+
+function RichGroup:Color(opts)
+    prepareRow(self, opts, "value", "onChanged")
+    local row, hl = makeRow(self, opts, 32)
+
+    local swatch = CreateFrame("Button", nil, row)
+    swatch:SetSize(CHECKBOX_SIZE, CHECKBOX_SIZE)
+    swatch:SetPoint("LEFT", indentForOpts(opts), 0)
+
+    local frameTex = swatch:CreateTexture(nil, "BACKGROUND")
+    frameTex:SetAllPoints()
+    frameTex:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.6)
+
+    local fill = swatch:CreateTexture(nil, "ARTWORK")
+    fill:SetPoint("TOPLEFT", 2, -2)
+    fill:SetPoint("BOTTOMRIGHT", -2, 2)
+
+    local label = row:CreateFontString(nil, "OVERLAY")
+    label:SetFont(R_FONT, 12, "")
+    label:SetPoint("LEFT", swatch, "RIGHT", CHECKBOX_GAP, 0)
+    label:SetTextColor(R.text[1], R.text[2], R.text[3])
+    label:SetText(opts.label)
+
+    makeBadges(self, row, label, opts)
+
+    local function paint()
+        local c = resolveValue(opts.value)
+        fill:SetColorTexture(c.r, c.g, c.b, 1)
+    end
+    paint()
+
+    local function setColor(r, g, b)
+        if opts.onChanged then opts.onChanged({ r = r, g = g, b = b }) end
+        paint()
+    end
+    swatch:SetScript("OnClick", function()
+        local c = resolveValue(opts.value)
+        local before = { r = c.r, g = c.g, b = c.b }
+        ColorPickerFrame:SetupColorPickerAndShow({
+            r = c.r, g = c.g, b = c.b,
+            swatchFunc = function() setColor(ColorPickerFrame:GetColorRGB()) end,
+            cancelFunc = function() setColor(before.r, before.g, before.b) end,
+        })
+    end)
+
+    local setting = {
+        type      = "Color",
+        label     = opts.label,
+        desc      = opts.desc,
+        tooltip   = opts.tooltip,
+        note      = opts.note,
+        image     = opts.image,
+        imageSize = opts.imageSize,
+        warning   = opts.warning,
+        warningLevel = opts.warningLevel,
+        since     = opts.since,
+        row       = row,
+        rowHover  = hl,
+        button    = swatch,
+        parent    = opts.parent,
+        disabled  = opts.disabled,
+        refreshSelect = paint,
+    }
+    table.insert(self.settings, setting)
+    self.byLabel[opts.label] = setting
+
+    if opts.parent then
+        setting.parentSetting = self.byLabel[opts.parent]
+    end
+    if setting.disabled or opts.parent then
+        applyEnabled(setting)
+    end
+
+    attachHover(setting, self, { swatch })
     return self
 end
 

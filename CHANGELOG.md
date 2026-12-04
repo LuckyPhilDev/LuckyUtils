@@ -4,6 +4,11 @@
 - Rich settings rows share one text column: slider, select, multi-select and button rows start where toggle labels do, past the checkbox.
 - `MultiSelect` uses the modern dropdown, matching `Select`, shows NEW and WIP badges, and takes a `width`.
 - `Select` with `newLine` puts its dropdown under the label, like a slider, instead of right-aligned.
+- Rows nest to any depth: a child of a child indents another step, and each level's rule runs unbroken down the rows it covers.
+- A row under a parent that shows NEW no longer shows NEW itself.
+
+### Added
+- `g:Color{ ... }` row: a swatch in the checkbox column that opens the colour picker for an `{ r, g, b }` value, store-bound with `key`.
 
 ## [1.24.1] - 2026-12-02
 
