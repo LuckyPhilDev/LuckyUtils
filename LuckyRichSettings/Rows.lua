@@ -156,17 +156,7 @@ local function applyEnabled(setting)
     if setting.checkbox then setting.checkbox:SetEnabled(enabled) end
     if setting.slider   then setting.slider:SetEnabled(enabled) end
     if setting.button   then setting.button:SetEnabled(enabled) end
-    if setting.dropdown then
-        -- Select is on the modern dropdown, which is a button; MultiSelect is
-        -- still on the legacy frame, which has its own enable calls.
-        if setting.dropdown.SetEnabled then
-            setting.dropdown:SetEnabled(enabled)
-        elseif enabled then
-            UIDropDownMenu_EnableDropDown(setting.dropdown)
-        else
-            UIDropDownMenu_DisableDropDown(setting.dropdown)
-        end
-    end
+    if setting.dropdown then setting.dropdown:SetEnabled(enabled) end
 end
 
 -- A parent changing re-locks its whole subtree, so every managed row in the
@@ -339,19 +329,27 @@ local function indentForOpts(opts)
     return baseIndent(opts) + (opts.warning and (WARN_ICON_SIZE + WARN_ICON_GAP) or 0)
 end
 
+-- Toggle text sits past its checkbox, so every other row starts its label (or
+-- its button) there too, keeping one text column down the group.
+local CHECKBOX_SIZE, CHECKBOX_GAP = 20, 4
+
+local function labelIndent(opts)
+    return indentForOpts(opts) + CHECKBOX_SIZE + CHECKBOX_GAP
+end
+
 function RichGroup:Toggle(opts)
     prepareRow(self, opts, "checked", "onToggle")
     local row, hl = makeRow(self, opts, 32)
     local indent = indentForOpts(opts)
 
     local cb = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
-    cb:SetSize(20, 20)
+    cb:SetSize(CHECKBOX_SIZE, CHECKBOX_SIZE)
     cb:SetPoint("LEFT", indent, 0)
     cb:SetChecked(resolveValue(opts.checked))
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
-    label:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    label:SetPoint("LEFT", cb, "RIGHT", CHECKBOX_GAP, 0)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
@@ -409,7 +407,7 @@ end
 function RichGroup:Slider(opts)
     prepareRow(self, opts, "value", "onChanged")
     local row, hl = makeRow(self, opts, 44)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
@@ -490,21 +488,24 @@ end
 --   onToggle  function(key, checked)
 --   summarize function(checkedLabels[])?  returns the dropdown summary text
 --   keys      table?          { optionKey = storeField }, binds each option to the store
+--   width     number?         dropdown width, 160 by default
 --
 function RichGroup:MultiSelect(opts)
     prepareRow(self, opts)
     local row, hl = makeRow(self, opts, 32)
-    local indent = indentForOpts(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
-    label:SetPoint("LEFT", indent, 0)
+    label:SetPoint("LEFT", labelIndent(opts), 0)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    local dd = CreateFrame("Frame", nil, row, "UIDropDownMenuTemplate")
+    makeBadges(self.panel, row, label, opts)
+
+    local dd = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+    dd:SetWidth(opts.width or 160)
+    dd.Text:SetShadowColor(0, 0, 0, 0)
     dd:SetPoint("RIGHT", -8, 0)
-    UIDropDownMenu_SetWidth(dd, 150)
 
     local function checkedLabels()
         local out = {}
@@ -521,27 +522,20 @@ function RichGroup:MultiSelect(opts)
         return S.selectSome:format(#labels, #opts.options)
     end
 
-    local function refreshSummary()
-        local labels = checkedLabels()
-        local fn = opts.summarize or defaultSummary
-        UIDropDownMenu_SetText(dd, fn(labels))
-    end
-
-    UIDropDownMenu_Initialize(dd, function(_, level)
+    -- The dropdown re-reads this after every click in the open menu.
+    dd:SetSelectionText(function()
+        return (opts.summarize or defaultSummary)(checkedLabels())
+    end)
+    dd:SetupMenu(function(_, root)
         for _, o in ipairs(opts.options) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text             = o.label
-            info.checked          = opts.isChecked(o.key)
-            info.keepShownOnClick = true
-            info.isNotRadio       = true
-            info.func             = function(_, _, _, checked)
-                opts.onToggle(o.key, checked)
-                refreshSummary()
-            end
-            UIDropDownMenu_AddButton(info, level)
+            local function isChecked() return opts.isChecked(o.key) and true or false end
+            root:CreateCheckbox(o.label, isChecked, function()
+                opts.onToggle(o.key, not isChecked())
+            end)
         end
     end)
-    refreshSummary()
+
+    local function refreshSummary() dd:GenerateMenu() end
 
     local setting = {
         type     = "MultiSelect",
@@ -572,8 +566,7 @@ end
 
 -- ─── Select (single choice from a fixed list) ────────────────────────────────
 -- MultiSelect's sibling for a setting that holds one value: radio buttons
--- instead of check boxes, on the modern dropdown rather than MultiSelect's
--- legacy one. `value` may be a plain key or a zero-arg function, re-read every
+-- instead of check boxes. `value` may be a plain key or a zero-arg function, re-read every
 -- time the panel opens.
 --
 -- The dropdown sits beside the label, as MultiSelect's does. Pass
@@ -584,7 +577,7 @@ end
 function RichGroup:Select(opts)
     prepareRow(self, opts, "value", "onSelect")
     local row, hl = makeRow(self, opts, opts.newLine and 48 or 32)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
@@ -597,10 +590,9 @@ function RichGroup:Select(opts)
     dd.Text:SetShadowColor(0, 0, 0, 0)
 
     if opts.newLine then
-        -- Right-aligned on the line below the label, sharing an edge with the
-        -- values on Label rows. The 22 clears the row's top pad and the label line.
+        -- Under the label like a slider. The 22 clears the row's top pad and the label line.
         label:SetPoint("TOPLEFT", indent, -4)
-        dd:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -22)
+        dd:SetPoint("TOPLEFT", row, "TOPLEFT", indent, -22)
     else
         label:SetPoint("LEFT", indent, 0)
         dd:SetPoint("RIGHT", -8, 0)
@@ -670,7 +662,7 @@ end
 function RichGroup:Button(opts)
     prepareRow(self, opts)
     local row, hl = makeRow(self, opts, 32)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     btn:SetSize(opts.width or 140, 22)

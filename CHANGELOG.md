@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Improved
+- Rich settings rows share one text column: slider, select, multi-select and button rows start where toggle labels do, past the checkbox.
+- `MultiSelect` uses the modern dropdown, matching `Select`, shows NEW and WIP badges, and takes a `width`.
+- `Select` with `newLine` puts its dropdown under the label, like a slider, instead of right-aligned.
+
 ## [1.24.1] - 2026-12-02
 
 ### Changed

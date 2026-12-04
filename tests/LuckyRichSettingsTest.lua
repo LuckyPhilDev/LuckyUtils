@@ -8,13 +8,7 @@
 
 local function noop() end
 
-local stubMeta = { __index = function(_, key)
-    -- A plain Frame has no SetEnabled in game, and MultiSelect branches on that
-    -- to tell the modern dropdown from the legacy one. Kinds that really have
-    -- it declare it below.
-    if key == "SetEnabled" then return nil end
-    return noop
-end }
+local stubMeta = { __index = function() return noop end }
 
 local function stub(fields)
     return setmetatable(fields or {}, stubMeta)
@@ -91,18 +85,14 @@ local function newFrame(kind, parent)
     elseif kind == "DropdownButton" then
         frame.SetupMenu       = function(self, fn) self.menu = fn end
         frame.SetDefaultText  = function(self, text) self.text = text end
+        frame.SetSelectionText = function(self, fn) self.selectionText = fn end
+        frame.GenerateMenu    = function(self)
+            if self.selectionText then self.text = self.selectionText() end
+        end
         frame.Text            = newText()
     end
     return frame
 end
-
-function UIDropDownMenu_SetWidth() end
-function UIDropDownMenu_SetText() end
-function UIDropDownMenu_Initialize() end
-function UIDropDownMenu_CreateInfo() return {} end
-function UIDropDownMenu_AddButton() end
-function UIDropDownMenu_EnableDropDown(dd) dd.enabled = true end
-function UIDropDownMenu_DisableDropDown(dd) dd.enabled = false end
 
 local nextFrame = {}
 function RunNextFrame(fn) table.insert(nextFrame, fn) end
@@ -131,15 +121,14 @@ StaticPopupDialogs = {}
 local popupsShown = {}
 StaticPopup_Show = function(which) popupsShown[#popupsShown + 1] = which end
 
--- Running a Select's menu generator against a stub root, so the test can read
+-- Running a dropdown's menu generator against a stub root, so the test can read
 -- back the entries it would have created and pick one.
 local function openMenu(dd)
     local entries = {}
-    dd.menu(dd, stub({
-        CreateRadio = function(_, text, isSelected, setSelected)
-            entries[#entries + 1] = { text = text, checked = isSelected(), func = setSelected }
-        end,
-    }))
+    local function add(_, text, isSelected, setSelected)
+        entries[#entries + 1] = { text = text, checked = isSelected(), func = setSelected }
+    end
+    dd.menu(dd, stub({ CreateRadio = add, CreateCheckbox = add }))
     return entries
 end
 
@@ -561,6 +550,14 @@ assert(repair.checkbox.checked == true, "reopening re-reads the store")
 
 findSetting(rows, "Timer").slider:SetValue(8)
 assert(store.timer == 8, "a slider writes the store")
+
+local raids = findSetting(rows, "Raids").dropdown
+raids:GenerateMenu()
+assert(raids.text == "Normal", "a multi-select summarises the store")
+openMenu(raids)[1].func()
+assert(store.lfr == true and openMenu(raids)[1].checked, "ticking an option writes the store")
+raids:GenerateMenu()
+assert(raids.text == "All", "and the summary follows it")
 
 local pick = findSetting(rows, "Pick")
 assert(pick.dropdown.text == "B", "a select reads the store")
