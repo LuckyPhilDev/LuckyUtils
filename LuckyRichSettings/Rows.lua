@@ -70,6 +70,17 @@ local function prepareRow(group, opts, valueField, changeField)
         "settings row: label is required" .. (opts.key and (" (key " .. tostring(opts.key) .. ")") or ""))
     if type(opts.parent) == "table" then opts.parent = opts.parent.label end
 
+    -- Depth drives the indent, and a NEW badge covers everything nested under
+    -- it so a new feature's own options are not each flagged again.
+    group.rowInfo = group.rowInfo or {}
+    local parentInfo = opts.parent and group.rowInfo[opts.parent]
+    opts.depth = parentInfo and parentInfo.depth + 1 or (opts.parent and 1 or 0)
+    opts.coveredByNew = parentInfo and parentInfo.newCovers or false
+    group.rowInfo[opts.label] = {
+        depth     = opts.depth,
+        newCovers = opts.coveredByNew or isVersionRecent(group.panel, opts.since),
+    }
+
     local store = opts.db or group.db or group.panel.db
     if store and opts.key and valueField then
         local key, after = opts.key, opts[changeField]
@@ -110,9 +121,9 @@ end
 
 -- NEW marks a setting added recently, WIP one still being built. A row can
 -- carry both, so each badge anchors to whatever went before it.
-local function makeBadges(panel, row, anchor, opts)
+local function makeBadges(group, row, anchor, opts)
     local last = anchor
-    if isVersionRecent(panel, opts.since) then
+    if isVersionRecent(group.panel, opts.since) and not opts.coveredByNew then
         last = makeBadge(row, last, S.badgeNew, R.accentLight)
     end
     if opts.wip then
@@ -156,17 +167,7 @@ local function applyEnabled(setting)
     if setting.checkbox then setting.checkbox:SetEnabled(enabled) end
     if setting.slider   then setting.slider:SetEnabled(enabled) end
     if setting.button   then setting.button:SetEnabled(enabled) end
-    if setting.dropdown then
-        -- Select is on the modern dropdown, which is a button; MultiSelect is
-        -- still on the legacy frame, which has its own enable calls.
-        if setting.dropdown.SetEnabled then
-            setting.dropdown:SetEnabled(enabled)
-        elseif enabled then
-            UIDropDownMenu_EnableDropDown(setting.dropdown)
-        else
-            UIDropDownMenu_DisableDropDown(setting.dropdown)
-        end
-    end
+    if setting.dropdown then setting.dropdown:SetEnabled(enabled) end
 end
 
 -- A parent changing re-locks its whole subtree, so every managed row in the
@@ -267,8 +268,14 @@ end
 local WARN_ICON_SIZE = 14
 local WARN_ICON_GAP  = 6
 
+local ROW_INDENT, NEST_STEP = 14, 16
+
+local function nestDepth(opts)
+    return opts.depth or (opts.parent and 1 or 0)
+end
+
 local function baseIndent(opts)
-    return opts.parent and 30 or 14
+    return ROW_INDENT + NEST_STEP * nestDepth(opts)
 end
 
 -- The art is white, so the colour is applied here. It is a button rather than a
@@ -317,12 +324,12 @@ local function makeRow(group, opts, height)
     hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
     hl:Hide()
 
-    -- Child indent: left rule
-    if opts.parent then
+    -- Full row height, so the rules of consecutive children join into one line.
+    for level = 1, nestDepth(opts) do
         local leftRule = row:CreateTexture(nil, "BORDER")
         leftRule:SetWidth(2)
-        leftRule:SetPoint("TOPLEFT", 16, -4)
-        leftRule:SetPoint("BOTTOMLEFT", 16, 4)
+        leftRule:SetPoint("TOPLEFT", NEST_STEP * level, 0)
+        leftRule:SetPoint("BOTTOMLEFT", NEST_STEP * level, 0)
         leftRule:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.20)
     end
 
@@ -339,23 +346,31 @@ local function indentForOpts(opts)
     return baseIndent(opts) + (opts.warning and (WARN_ICON_SIZE + WARN_ICON_GAP) or 0)
 end
 
+-- Toggle text sits past its checkbox, so every other row starts its label (or
+-- its button) there too, keeping one text column down the group.
+local CHECKBOX_SIZE, CHECKBOX_GAP = 20, 4
+
+local function labelIndent(opts)
+    return indentForOpts(opts) + CHECKBOX_SIZE + CHECKBOX_GAP
+end
+
 function RichGroup:Toggle(opts)
     prepareRow(self, opts, "checked", "onToggle")
     local row, hl = makeRow(self, opts, 32)
     local indent = indentForOpts(opts)
 
     local cb = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
-    cb:SetSize(20, 20)
+    cb:SetSize(CHECKBOX_SIZE, CHECKBOX_SIZE)
     cb:SetPoint("LEFT", indent, 0)
     cb:SetChecked(resolveValue(opts.checked))
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
-    label:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    label:SetPoint("LEFT", cb, "RIGHT", CHECKBOX_GAP, 0)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local setting = {
         type      = "Toggle",
@@ -409,7 +424,7 @@ end
 function RichGroup:Slider(opts)
     prepareRow(self, opts, "value", "onChanged")
     local row, hl = makeRow(self, opts, 44)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
@@ -417,7 +432,7 @@ function RichGroup:Slider(opts)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local initialValue = resolveValue(opts.value)
 
@@ -490,21 +505,24 @@ end
 --   onToggle  function(key, checked)
 --   summarize function(checkedLabels[])?  returns the dropdown summary text
 --   keys      table?          { optionKey = storeField }, binds each option to the store
+--   width     number?         dropdown width, 160 by default
 --
 function RichGroup:MultiSelect(opts)
     prepareRow(self, opts)
     local row, hl = makeRow(self, opts, 32)
-    local indent = indentForOpts(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
-    label:SetPoint("LEFT", indent, 0)
+    label:SetPoint("LEFT", labelIndent(opts), 0)
     label:SetTextColor(R.text[1], R.text[2], R.text[3])
     label:SetText(opts.label)
 
-    local dd = CreateFrame("Frame", nil, row, "UIDropDownMenuTemplate")
+    makeBadges(self, row, label, opts)
+
+    local dd = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+    dd:SetWidth(opts.width or 160)
+    dd.Text:SetShadowColor(0, 0, 0, 0)
     dd:SetPoint("RIGHT", -8, 0)
-    UIDropDownMenu_SetWidth(dd, 150)
 
     local function checkedLabels()
         local out = {}
@@ -521,27 +539,20 @@ function RichGroup:MultiSelect(opts)
         return S.selectSome:format(#labels, #opts.options)
     end
 
-    local function refreshSummary()
-        local labels = checkedLabels()
-        local fn = opts.summarize or defaultSummary
-        UIDropDownMenu_SetText(dd, fn(labels))
-    end
-
-    UIDropDownMenu_Initialize(dd, function(_, level)
+    -- The dropdown re-reads this after every click in the open menu.
+    dd:SetSelectionText(function()
+        return (opts.summarize or defaultSummary)(checkedLabels())
+    end)
+    dd:SetupMenu(function(_, root)
         for _, o in ipairs(opts.options) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text             = o.label
-            info.checked          = opts.isChecked(o.key)
-            info.keepShownOnClick = true
-            info.isNotRadio       = true
-            info.func             = function(_, _, _, checked)
-                opts.onToggle(o.key, checked)
-                refreshSummary()
-            end
-            UIDropDownMenu_AddButton(info, level)
+            local function isChecked() return opts.isChecked(o.key) and true or false end
+            root:CreateCheckbox(o.label, isChecked, function()
+                opts.onToggle(o.key, not isChecked())
+            end)
         end
     end)
-    refreshSummary()
+
+    local function refreshSummary() dd:GenerateMenu() end
 
     local setting = {
         type     = "MultiSelect",
@@ -572,8 +583,7 @@ end
 
 -- ─── Select (single choice from a fixed list) ────────────────────────────────
 -- MultiSelect's sibling for a setting that holds one value: radio buttons
--- instead of check boxes, on the modern dropdown rather than MultiSelect's
--- legacy one. `value` may be a plain key or a zero-arg function, re-read every
+-- instead of check boxes. `value` may be a plain key or a zero-arg function, re-read every
 -- time the panel opens.
 --
 -- The dropdown sits beside the label, as MultiSelect's does. Pass
@@ -584,7 +594,7 @@ end
 function RichGroup:Select(opts)
     prepareRow(self, opts, "value", "onSelect")
     local row, hl = makeRow(self, opts, opts.newLine and 48 or 32)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local label = row:CreateFontString(nil, "OVERLAY")
     label:SetFont(R_FONT, 12, "")
@@ -597,16 +607,15 @@ function RichGroup:Select(opts)
     dd.Text:SetShadowColor(0, 0, 0, 0)
 
     if opts.newLine then
-        -- Right-aligned on the line below the label, sharing an edge with the
-        -- values on Label rows. The 22 clears the row's top pad and the label line.
+        -- Under the label like a slider. The 22 clears the row's top pad and the label line.
         label:SetPoint("TOPLEFT", indent, -4)
-        dd:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -22)
+        dd:SetPoint("TOPLEFT", row, "TOPLEFT", indent, -22)
     else
         label:SetPoint("LEFT", indent, 0)
         dd:SetPoint("RIGHT", -8, 0)
     end
 
-    makeBadges(self.panel, row, label, opts)
+    makeBadges(self, row, label, opts)
 
     local function labelFor(key)
         for _, o in ipairs(opts.options) do
@@ -670,7 +679,7 @@ end
 function RichGroup:Button(opts)
     prepareRow(self, opts)
     local row, hl = makeRow(self, opts, 32)
-    local indent = indentForOpts(opts)
+    local indent = labelIndent(opts)
 
     local btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     btn:SetSize(opts.width or 140, 22)
@@ -678,7 +687,7 @@ function RichGroup:Button(opts)
     btn:SetText(opts.label)
     btn:SetScript("OnClick", function() if opts.onClick then opts.onClick() end end)
 
-    makeBadges(self.panel, row, btn, opts)
+    makeBadges(self, row, btn, opts)
 
     local setting = {
         type      = "Button",
@@ -705,6 +714,87 @@ function RichGroup:Button(opts)
     end
 
     attachHover(setting, self, { btn })
+    return self
+end
+
+-- ─── Color (a swatch that opens the colour picker) ───────────────────────────
+-- `value` is an { r, g, b } table or a zero-arg function returning one. The
+-- swatch sits in the checkbox column. onChanged gets a fresh table on every
+-- change, and the colour from before if the picker is cancelled.
+
+function RichGroup:Color(opts)
+    prepareRow(self, opts, "value", "onChanged")
+    local row, hl = makeRow(self, opts, 32)
+
+    local swatch = CreateFrame("Button", nil, row)
+    swatch:SetSize(CHECKBOX_SIZE, CHECKBOX_SIZE)
+    swatch:SetPoint("LEFT", indentForOpts(opts), 0)
+
+    local frameTex = swatch:CreateTexture(nil, "BACKGROUND")
+    frameTex:SetAllPoints()
+    frameTex:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.6)
+
+    local fill = swatch:CreateTexture(nil, "ARTWORK")
+    fill:SetPoint("TOPLEFT", 2, -2)
+    fill:SetPoint("BOTTOMRIGHT", -2, 2)
+
+    local label = row:CreateFontString(nil, "OVERLAY")
+    label:SetFont(R_FONT, 12, "")
+    label:SetPoint("LEFT", swatch, "RIGHT", CHECKBOX_GAP, 0)
+    label:SetTextColor(R.text[1], R.text[2], R.text[3])
+    label:SetText(opts.label)
+
+    makeBadges(self, row, label, opts)
+
+    local function paint()
+        local c = resolveValue(opts.value)
+        fill:SetColorTexture(c.r, c.g, c.b, 1)
+    end
+    paint()
+
+    local function setColor(r, g, b)
+        if opts.onChanged then opts.onChanged({ r = r, g = g, b = b }) end
+        paint()
+    end
+    swatch:SetScript("OnClick", function()
+        local c = resolveValue(opts.value)
+        local before = { r = c.r, g = c.g, b = c.b }
+        ColorPickerFrame:SetupColorPickerAndShow({
+            r = c.r, g = c.g, b = c.b,
+            swatchFunc = function() setColor(ColorPickerFrame:GetColorRGB()) end,
+            cancelFunc = function() setColor(before.r, before.g, before.b) end,
+        })
+    end)
+
+    local setting = {
+        type      = "Color",
+        label     = opts.label,
+        desc      = opts.desc,
+        tooltip   = opts.tooltip,
+        note      = opts.note,
+        image     = opts.image,
+        imageSize = opts.imageSize,
+        warning   = opts.warning,
+        warningLevel = opts.warningLevel,
+        since     = opts.since,
+        row       = row,
+        rowHover  = hl,
+        button    = swatch,
+        parent    = opts.parent,
+        disabled  = opts.disabled,
+        refreshSelect = paint,
+    }
+    table.insert(self.settings, setting)
+    self.byLabel[opts.label] = setting
+
+    if opts.parent then
+        setting.parentSetting = self.byLabel[opts.parent]
+    end
+    if setting.disabled or opts.parent then
+        applyEnabled(setting)
+    end
+
+    attachHover(setting, self, { swatch })
     return self
 end
 

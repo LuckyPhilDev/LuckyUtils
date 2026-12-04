@@ -1,4 +1,4 @@
--- luacheck: globals CreateFrame LuckySettings LuckyUI C_AddOns RunNextFrame StaticPopupDialogs StaticPopup_Show
+-- luacheck: globals CreateFrame LuckySettings LuckyUI C_AddOns RunNextFrame StaticPopupDialogs StaticPopup_Show ColorPickerFrame
 
 -- Covers where LuckyRichSettings puts rows: the What's New list folds into the
 -- first group as a scrolling region, and that region has to end above the
@@ -8,13 +8,7 @@
 
 local function noop() end
 
-local stubMeta = { __index = function(_, key)
-    -- A plain Frame has no SetEnabled in game, and MultiSelect branches on that
-    -- to tell the modern dropdown from the legacy one. Kinds that really have
-    -- it declare it below.
-    if key == "SetEnabled" then return nil end
-    return noop
-end }
+local stubMeta = { __index = function() return noop end }
 
 local function stub(fields)
     return setmetatable(fields or {}, stubMeta)
@@ -50,7 +44,7 @@ local function newFrame(kind, parent)
         CreateTexture    = function(self)
             local tex = stub({
                 points   = {},
-                SetPoint = function(t, point, rel) t.points[point] = { rel = rel } end,
+                SetPoint = function(t, point, rel, relPoint) t.points[point] = { rel = rel, relPoint = relPoint } end,
                 SetVertexColor = function(t, r, g, b) t.color = { r, g, b } end,
             })
             if self.textures then table.insert(self.textures, tex) end
@@ -91,18 +85,14 @@ local function newFrame(kind, parent)
     elseif kind == "DropdownButton" then
         frame.SetupMenu       = function(self, fn) self.menu = fn end
         frame.SetDefaultText  = function(self, text) self.text = text end
+        frame.SetSelectionText = function(self, fn) self.selectionText = fn end
+        frame.GenerateMenu    = function(self)
+            if self.selectionText then self.text = self.selectionText() end
+        end
         frame.Text            = newText()
     end
     return frame
 end
-
-function UIDropDownMenu_SetWidth() end
-function UIDropDownMenu_SetText() end
-function UIDropDownMenu_Initialize() end
-function UIDropDownMenu_CreateInfo() return {} end
-function UIDropDownMenu_AddButton() end
-function UIDropDownMenu_EnableDropDown(dd) dd.enabled = true end
-function UIDropDownMenu_DisableDropDown(dd) dd.enabled = false end
 
 local nextFrame = {}
 function RunNextFrame(fn) table.insert(nextFrame, fn) end
@@ -131,15 +121,14 @@ StaticPopupDialogs = {}
 local popupsShown = {}
 StaticPopup_Show = function(which) popupsShown[#popupsShown + 1] = which end
 
--- Running a Select's menu generator against a stub root, so the test can read
+-- Running a dropdown's menu generator against a stub root, so the test can read
 -- back the entries it would have created and pick one.
 local function openMenu(dd)
     local entries = {}
-    dd.menu(dd, stub({
-        CreateRadio = function(_, text, isSelected, setSelected)
-            entries[#entries + 1] = { text = text, checked = isSelected(), func = setSelected }
-        end,
-    }))
+    local function add(_, text, isSelected, setSelected)
+        entries[#entries + 1] = { text = text, checked = isSelected(), func = setSelected }
+    end
+    dd.menu(dd, stub({ CreateRadio = add, CreateCheckbox = add }))
     return entries
 end
 
@@ -562,6 +551,14 @@ assert(repair.checkbox.checked == true, "reopening re-reads the store")
 findSetting(rows, "Timer").slider:SetValue(8)
 assert(store.timer == 8, "a slider writes the store")
 
+local raids = findSetting(rows, "Raids").dropdown
+raids:GenerateMenu()
+assert(raids.text == "Normal", "a multi-select summarises the store")
+openMenu(raids)[1].func()
+assert(store.lfr == true and openMenu(raids)[1].checked, "ticking an option writes the store")
+raids:GenerateMenu()
+assert(raids.text == "All", "and the summary follows it")
+
 local pick = findSetting(rows, "Pick")
 assert(pick.dropdown.text == "B", "a select reads the store")
 openMenu(pick.dropdown)[1].func()
@@ -601,5 +598,60 @@ free:Toggle{ label = "Unbound Restart", checked = false, requiresReload = true, 
 local unboundRestart = findSetting(free, "Unbound Restart")
 unboundRestart.checkbox.scripts.OnClick(unboundRestart.checkbox)
 assert(popupsShown[#popupsShown] == "LUCKY_SETTINGS_RELOAD", "an unbound reload row offers it too")
+
+-------------------------------------------------------------------------------
+-- Nesting: each level indents and draws its own full-height rule, a NEW parent's
+-- badge covers the rows under it, and a colour row binds to the store.
+-------------------------------------------------------------------------------
+ColorPickerFrame = {
+    SetupColorPickerAndShow = function(self, info) self.info = info end,
+    GetColorRGB = function() return 0, 1, 0 end,
+}
+
+local nest = LuckySettings:NewRichPanel("Nest Addon", { minVersion = "1.2.0" })
+local tree = nest:Group("Tree")
+tree:Toggle({ label = "Root", checked = true, since = "1.3.0" })
+tree:Toggle({ label = "Branch", checked = true, parent = "Root", since = "1.3.0" })
+tree:Toggle({ label = "Leaf", checked = true, parent = "Branch", since = "1.3.0" })
+tree:Toggle({ label = "Old Root", checked = true })
+tree:Toggle({ label = "New Child", checked = true, parent = "Old Root", since = "1.3.0" })
+local swatchStore = { tint = { r = 1, g = 0, b = 0 } }
+tree:Color({ label = "Tint", key = "tint", db = swatchStore, parent = "Old Root" })
+nest:Finalize()
+
+local function badgeCount(label)
+    local n = 0
+    for _, child in ipairs(findSetting(tree, label).row.children) do
+        if child.kind == "Frame" then n = n + 1 end
+    end
+    return n
+end
+assert(badgeCount("Root") == 1, "a new root shows NEW")
+assert(badgeCount("Branch") == 0 and badgeCount("Leaf") == 0, "rows under it do not repeat it")
+assert(badgeCount("New Child") == 1, "a new row under an old parent still shows NEW")
+
+local leaf = findSetting(tree, "Leaf")
+assert(leaf.checkbox.points.LEFT.rel == 14 + 16 * 2, "a grandchild indents two steps")
+local rules = {}
+for _, tex in ipairs(leaf.row.textures) do
+    local top, bottom = tex.points.TOPLEFT, tex.points.BOTTOMLEFT
+    if top and bottom then
+        assert(top.relPoint == 0 and bottom.relPoint == 0, "a rule runs the full row height")
+        rules[#rules + 1] = top.rel
+    end
+end
+assert(#rules == 2 and rules[1] == 16 and rules[2] == 32, "and draws a rule for each level")
+
+local tint = findSetting(tree, "Tint")
+tint.button.scripts.OnClick()
+ColorPickerFrame.info.swatchFunc()
+assert(swatchStore.tint.g == 1 and swatchStore.tint.r == 0, "picking a colour writes the store")
+ColorPickerFrame.info.cancelFunc()
+assert(swatchStore.tint.r == 1 and swatchStore.tint.g == 0, "cancelling puts the old colour back")
+
+local oldRoot = findSetting(tree, "Old Root").checkbox
+oldRoot:SetChecked(false)
+oldRoot.scripts.OnClick(oldRoot)
+assert(tint.button.enabled == false, "a colour row locks with its parent")
 
 print("LuckyRichSettings tests passed")

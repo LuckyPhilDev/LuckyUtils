@@ -24,6 +24,7 @@
 --                     onSelect = function(key) db.pick = key end,
 --                     newLine = true }  -- dropdown below the label, not beside it
 --           g:Button{ label = "Configure…", parent = "Some Toggle", onClick = ... }
+--           g:Color{ S.tint, key = "tint" }   -- swatch for an { r, g, b } table
 --       end)
 --       panel:Group("Per character", { db = charDB }, function(g) ... end)  -- group store wins
 --   end)
