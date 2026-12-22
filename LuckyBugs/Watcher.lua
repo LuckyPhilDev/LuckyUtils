@@ -133,25 +133,9 @@ local function buildWindow()
     end)
     link:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
 
-    local scrollBg = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    scrollBg:SetBackdrop(LuckyUI.Backdrop)
-    scrollBg:SetBackdropColor(c.bgInput[1], c.bgInput[2], c.bgInput[3], c.bgInput[4])
-    scrollBg:SetBackdropBorderColor(c.borderDark[1], c.borderDark[2], c.borderDark[3])
-    scrollBg:SetPoint("TOPLEFT", linkLabel, "BOTTOMLEFT", 0, -12)
-    scrollBg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 52)
-
-    local scroll = CreateFrame("ScrollFrame", nil, scrollBg, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 6, -6)
-    scroll:SetPoint("BOTTOMRIGHT", -26, 6)
-
-    local edit = CreateFrame("EditBox", nil, scroll)
-    edit:SetMultiLine(true)
-    edit:SetAutoFocus(false)
-    edit:SetFont(LuckyUI.BODY_FONT, 12, "")
-    edit:SetTextColor(c.textLight[1], c.textLight[2], c.textLight[3])
-    edit:SetWidth(PANEL_W - 60)
-    edit:SetScript("OnEscapePressed", function() frame:Hide() end)
-    scroll:SetScrollChild(edit)
+    local edit, area = LuckyUI.CreateTextArea(frame, PANEL_W - 60)
+    area:SetPoint("TOPLEFT", linkLabel, "BOTTOMLEFT", 0, -12)
+    area:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 52)
     frame.edit = edit
 
     local counter = frame:CreateFontString(nil, "OVERLAY")
