@@ -1,3 +1,8 @@
+## [Unreleased]
+
+### Fixed
+- Moving a window no longer writes to the global `_`, which could interfere with Blizzard's own interface.
+
 ## [1.24.2] - 2026-12-04
 
 ### Added

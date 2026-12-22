@@ -180,7 +180,8 @@ function LuckyUI.CreateWindow(name, w, h, title, opts)
         f:StopMovingOrSizing()
         if not opts.db then return end
         local pos = opts.db[opts.key] or {}
-        pos.point, _, pos.relPoint, pos.x, pos.y = f:GetPoint(1)
+        local point, _, relPoint, x, y = f:GetPoint(1)
+        pos.point, pos.relPoint, pos.x, pos.y = point, relPoint, x, y
         opts.db[opts.key] = pos
     end)
 
