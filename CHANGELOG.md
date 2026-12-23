@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 ### Fixed
+- Closing and reopening the bank straight away no longer queues every bank job twice.
 - Moving a window no longer writes to the global `_`, which could interfere with Blizzard's own interface. `VersionGate` MINOR is 38.
 
 ## [1.24.2] - 2026-12-04
