@@ -256,6 +256,12 @@ LuckyUI.StyleButton(go, "Go", "primary")
 -- Text input: gold border while focused, Enter and Escape drop focus
 local name = LuckyUI.CreateInput(parent, { width = 240, height = 24, maxLetters = 32 })
 
+-- Scrolling multi-line text box, for text to copy out or paste in. Returns the
+-- edit box and the frame to size and anchor. Escape hides parent.
+local edit, area = LuckyUI.CreateTextArea(parent, 340)
+area:SetPoint("TOPLEFT", 12, -48)
+area:SetSize(376, 200)
+
 -- Checkbox (gold fill when checked)
 local cb = LuckyUI.CreateCheckbox(parent, 16)
 
