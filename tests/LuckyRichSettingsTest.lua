@@ -654,4 +654,20 @@ oldRoot:SetChecked(false)
 oldRoot.scripts.OnClick(oldRoot)
 assert(tint.button.enabled == false, "a colour row locks with its parent")
 
+-- Every kind of row carries the same extras: a note for the About rail, and a
+-- lock of its own. Only toggles and dropdowns used to honour them.
+local extras = LuckySettings:NewRichPanel("Extras"):Group("Rows")
+extras:Slider({ label = "Size", min = 1, max = 5, value = 2, note = "In yards.", disabled = true })
+extras:Button({ label = "Export", note = "To the clipboard.", disabled = true })
+extras:MultiSelect({ label = "Which", options = {}, image = "art", note = "Any.",
+    isChecked = function() return false end, onToggle = function() end, disabled = true })
+extras:Button({ label = "Import" })
+for _, name in ipairs({ "Size", "Export", "Which" }) do
+    local setting = findSetting(extras, name)
+    assert(setting.note, name .. " keeps its note")
+    assert((setting.slider or setting.button or setting.dropdown).enabled == false, name .. " can be disabled")
+end
+assert(findSetting(extras, "Which").image == "art", "a multi-select can show a picture")
+assert(findSetting(extras, "Import").button.enabled ~= false, "a row with neither is left alone")
+
 print("LuckyRichSettings tests passed")

@@ -180,7 +180,8 @@ function LuckyUI.CreateWindow(name, w, h, title, opts)
         f:StopMovingOrSizing()
         if not opts.db then return end
         local pos = opts.db[opts.key] or {}
-        pos.point, _, pos.relPoint, pos.x, pos.y = f:GetPoint(1)
+        local point, _, relPoint, x, y = f:GetPoint(1)
+        pos.point, pos.relPoint, pos.x, pos.y = point, relPoint, x, y
         opts.db[opts.key] = pos
     end)
 
@@ -636,6 +637,35 @@ function LuckyUI.CreateInput(parent, opts)
         self:SetBackdropBorderColor(c.borderDark[1], c.borderDark[2], c.borderDark[3])
     end)
     return box
+end
+
+--- Create a scrolling multi-line text box on a dark input background, for text
+--- to copy out or paste in. Escape hides `parent`. Anchor the returned area, and
+--- read and write the text on the edit box.
+---@param parent Frame
+---@param width number  the text's width, which a scroll child cannot take from its parent
+---@return EditBox edit
+---@return Frame area
+function LuckyUI.CreateTextArea(parent, width)
+    local c = LuckyUI.C
+    local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    area:SetBackdrop(LuckyUI.Backdrop)
+    area:SetBackdropColor(c.bgInput[1], c.bgInput[2], c.bgInput[3], c.bgInput[4])
+    area:SetBackdropBorderColor(c.borderDark[1], c.borderDark[2], c.borderDark[3])
+
+    local scroll = CreateFrame("ScrollFrame", nil, area, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 6, -6)
+    scroll:SetPoint("BOTTOMRIGHT", -26, 6)
+
+    local edit = CreateFrame("EditBox", nil, scroll)
+    edit:SetMultiLine(true)
+    edit:SetAutoFocus(false)
+    edit:SetFont(LuckyUI.BODY_FONT, 12, "")
+    edit:SetTextColor(c.textLight[1], c.textLight[2], c.textLight[3])
+    edit:SetWidth(width)
+    edit:SetScript("OnEscapePressed", function() parent:Hide() end)
+    scroll:SetScrollChild(edit)
+    return edit, area
 end
 
 --- Create a styled single-line search input.

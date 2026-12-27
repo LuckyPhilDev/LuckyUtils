@@ -183,6 +183,17 @@ events.handler(nil, "BANKFRAME_CLOSED")
 flushTimers()
 check(stepped ~= "dropped", "a dropped job's next move never runs")
 
+-- Closing and reopening the bank before the first visit's delay is up runs the jobs once.
+log = {}
+events.handler(nil, "BANKFRAME_OPENED")
+events.handler(nil, "BANKFRAME_CLOSED")
+events.handler(nil, "BANKFRAME_OPENED")
+flushTimers()
+local plans = 0
+for _, entry in ipairs(log) do if entry == "plan deposit" then plans = plans + 1 end end
+check(plans == 1, "a quick reopen plans each job once")
+fire("BANKFRAME_CLOSED")
+
 -- Manual mode lists the whole plan under a Start button and runs nothing.
 LuckySettingsDB.bankQueueMode = "manual"
 LuckySettingsDB.hideBankQueue = true

@@ -558,8 +558,11 @@ Run.events:SetScript("OnEvent", function(_, event)
         return
     end
     Run.bankOpen = true
+    -- Closing and reopening within the delay leaves the first visit's timer running.
+    local visit = (Run.visit or 0) + 1
+    Run.visit = visit
     C_Timer.After(OPEN_DELAY, function()
-        if not Run.bankOpen or #Run.bankJobs == 0 then return end
+        if not Run.bankOpen or Run.visit ~= visit or #Run.bankJobs == 0 then return end
         if IsManual() then
             ShowPreview()
         else

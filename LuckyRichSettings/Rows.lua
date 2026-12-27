@@ -312,17 +312,29 @@ local function makeWarningIcon(row, opts)
     return icon
 end
 
+local function makeHighlight(row)
+    local hl = row:CreateTexture(nil, "BACKGROUND")
+    hl:SetAllPoints()
+    hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
+    hl:Hide()
+    return hl
+end
+
+local function makeText(parent, text, size, color)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(R_FONT, size, "")
+    fs:SetTextColor(color[1], color[2], color[3])
+    fs:SetText(text)
+    return fs
+end
+
 local function makeRow(group, opts, height)
     local row = CreateFrame("Frame", nil, rowParent(group))
     row:EnableMouse(true)
     row:SetHeight(height or 32)
     placeRow(group, row)
 
-    -- Hover highlight
-    local hl = row:CreateTexture(nil, "BACKGROUND")
-    hl:SetAllPoints()
-    hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
-    hl:Hide()
+    local hl = makeHighlight(row)
 
     -- Full row height, so the rules of consecutive children join into one line.
     for level = 1, nestDepth(opts) do
@@ -354,6 +366,45 @@ local function labelIndent(opts)
     return indentForOpts(opts) + CHECKBOX_SIZE + CHECKBOX_GAP
 end
 
+-- What the About rail and the What's New cards read off a row, whichever kind
+-- of row it is.
+local ABOUT_FIELDS = {
+    "label", "desc", "tooltip", "note", "image", "imageSize", "warning", "warningLevel",
+    "requires", "since", "min", "max", "suffix",
+}
+
+local function copyAboutFields(from, to)
+    for _, field in ipairs(ABOUT_FIELDS) do to[field] = from[field] end
+    return to
+end
+
+-- Files a finished row under its group: the About rail can describe it, its
+-- parent locks it, and hovering the row or its control lights it up. `setting`
+-- names its type and the control applyEnabled should lock.
+local function addSetting(group, opts, setting, row, hl, control)
+    copyAboutFields(opts, setting)
+    setting.row      = row
+    setting.rowHover = hl
+    setting.parent   = opts.parent
+    setting.disabled = opts.disabled or requiresUnmet(opts.requires)
+
+    table.insert(group.settings, setting)
+    group.byLabel[opts.label] = setting
+
+    if opts.parent then
+        setting.parentSetting = group.byLabel[opts.parent]
+        -- A disabled parent locks its whole subtree, so children inherit it,
+        -- function and all: a parent that locks on a condition locks them on it too.
+        if setting.parentSetting and setting.parentSetting.disabled then
+            setting.disabled = setting.parentSetting.disabled
+        end
+    end
+    if setting.disabled or opts.parent then applyEnabled(setting) end
+
+    attachHover(setting, group, { control })
+    return setting
+end
+
 function RichGroup:Toggle(opts)
     prepareRow(self, opts, "checked", "onToggle")
     local row, hl = makeRow(self, opts, 32)
@@ -364,49 +415,16 @@ function RichGroup:Toggle(opts)
     cb:SetPoint("LEFT", indent, 0)
     cb:SetChecked(resolveValue(opts.checked))
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
+    local label = makeText(row, opts.label, 12, R.text)
     label:SetPoint("LEFT", cb, "RIGHT", CHECKBOX_GAP, 0)
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
 
     makeBadges(self, row, label, opts)
 
-    local setting = {
-        type      = "Toggle",
-        label     = opts.label,
-        desc      = opts.desc,
-        tooltip   = opts.tooltip,
-        note      = opts.note,
-        image     = opts.image,
-        imageSize = opts.imageSize,
-        warning   = opts.warning,
-        warningLevel = opts.warningLevel,
-        requires  = opts.requires,
-        since     = opts.since,
-        row      = row,
-        rowHover = hl,
-        checkbox = cb,
-        parent   = opts.parent,
-        disabled = opts.disabled or requiresUnmet(opts.requires),
+    local setting = addSetting(self, opts, {
+        type       = "Toggle",
+        checkbox   = cb,
         getChecked = type(opts.checked) == "function" and opts.checked or nil,
-    }
-
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-        -- A disabled parent locks its whole subtree, so children inherit it,
-        -- function and all: a parent that locks on a condition locks them on it too.
-        if setting.parentSetting and setting.parentSetting.disabled then
-            setting.disabled = setting.parentSetting.disabled
-        end
-    end
-
-    if setting.disabled or opts.parent then
-        applyEnabled(setting)
-    end
+    }, row, hl, cb)
 
     local group = self
     cb:SetScript("OnClick", function(c)
@@ -416,8 +434,6 @@ function RichGroup:Toggle(opts)
         refreshWarnings(group)
         group.panel:UpdateAbout(setting)
     end)
-
-    attachHover(setting, self, { cb })
     return self
 end
 
@@ -426,11 +442,8 @@ function RichGroup:Slider(opts)
     local row, hl = makeRow(self, opts, 44)
     local indent = labelIndent(opts)
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
+    local label = makeText(row, opts.label, 12, R.text)
     label:SetPoint("TOPLEFT", indent, -4)
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
 
     makeBadges(self, row, label, opts)
 
@@ -447,31 +460,8 @@ function RichGroup:Slider(opts)
     slider.Low:SetText(opts.min)
     slider.High:SetText(opts.max)
 
-    local valueText = row:CreateFontString(nil, "OVERLAY")
-    valueText:SetFont(R_FONT, 12, "")
+    local valueText = makeText(row, tostring(initialValue) .. (opts.suffix or ""), 12, R.accentLight)
     valueText:SetPoint("LEFT", slider, "RIGHT", 8, 0)
-    valueText:SetTextColor(R.accentLight[1], R.accentLight[2], R.accentLight[3])
-    valueText:SetText(tostring(initialValue) .. (opts.suffix or ""))
-
-    local setting = {
-        type      = "Slider",
-        label     = opts.label,
-        desc      = opts.desc,
-        tooltip   = opts.tooltip,
-        image     = opts.image,
-        imageSize = opts.imageSize,
-        warning   = opts.warning,
-        warningLevel = opts.warningLevel,
-        since     = opts.since,
-        min       = opts.min,
-        max       = opts.max,
-        suffix    = opts.suffix,
-        row      = row,
-        rowHover = hl,
-        slider   = slider,
-        parent   = opts.parent,
-        getValue = type(opts.value) == "function" and opts.value or nil,
-    }
 
     local group = self
     slider:SetScript("OnValueChanged", function(_, val)
@@ -482,15 +472,11 @@ function RichGroup:Slider(opts)
         refreshWarnings(group)
     end)
 
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-        applyEnabled(setting)
-    end
-
-    attachHover(setting, self, { slider })
+    addSetting(self, opts, {
+        type     = "Slider",
+        slider   = slider,
+        getValue = type(opts.value) == "function" and opts.value or nil,
+    }, row, hl, slider)
     return self
 end
 
@@ -511,11 +497,8 @@ function RichGroup:MultiSelect(opts)
     prepareRow(self, opts)
     local row, hl = makeRow(self, opts, 32)
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
+    local label = makeText(row, opts.label, 12, R.text)
     label:SetPoint("LEFT", labelIndent(opts), 0)
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
 
     makeBadges(self, row, label, opts)
 
@@ -554,30 +537,8 @@ function RichGroup:MultiSelect(opts)
 
     local function refreshSummary() dd:GenerateMenu() end
 
-    local setting = {
-        type     = "MultiSelect",
-        label    = opts.label,
-        desc     = opts.desc,
-        tooltip  = opts.tooltip,
-        warning  = opts.warning,
-        warningLevel = opts.warningLevel,
-        since    = opts.since,
-        row      = row,
-        rowHover = hl,
-        dropdown = dd,
-        parent   = opts.parent,
-        -- Options can change outside the panel, so the summary is re-read on open.
-        refreshSelect = refreshSummary,
-    }
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-        applyEnabled(setting)
-    end
-
-    attachHover(setting, self, { dd })
+    -- Options can change outside the panel, so the summary is re-read on open.
+    addSetting(self, opts, { type = "MultiSelect", dropdown = dd, refreshSelect = refreshSummary }, row, hl, dd)
     return self
 end
 
@@ -596,10 +557,7 @@ function RichGroup:Select(opts)
     local row, hl = makeRow(self, opts, opts.newLine and 48 or 32)
     local indent = labelIndent(opts)
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
+    local label = makeText(row, opts.label, 12, R.text)
 
     local dd = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
     dd:SetWidth(opts.width or 220)
@@ -644,35 +602,7 @@ function RichGroup:Select(opts)
     end)
     refresh()
 
-    local setting = {
-        type     = "Select",
-        label    = opts.label,
-        desc     = opts.desc,
-        tooltip  = opts.tooltip,
-        note     = opts.note,
-        image    = opts.image,
-        imageSize = opts.imageSize,
-        warning  = opts.warning,
-        warningLevel = opts.warningLevel,
-        since    = opts.since,
-        row      = row,
-        rowHover = hl,
-        dropdown = dd,
-        parent   = opts.parent,
-        disabled = opts.disabled,
-        refreshSelect = refresh,
-    }
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-    end
-    if setting.disabled or opts.parent then
-        applyEnabled(setting)
-    end
-
-    attachHover(setting, self, { dd })
+    addSetting(self, opts, { type = "Select", dropdown = dd, refreshSelect = refresh }, row, hl, dd)
     return self
 end
 
@@ -689,31 +619,7 @@ function RichGroup:Button(opts)
 
     makeBadges(self, row, btn, opts)
 
-    local setting = {
-        type      = "Button",
-        label     = opts.label,
-        desc      = opts.desc,
-        tooltip   = opts.tooltip,
-        image     = opts.image,
-        imageSize = opts.imageSize,
-        warning   = opts.warning,
-        warningLevel = opts.warningLevel,
-        since     = opts.since,
-        row      = row,
-        rowHover = hl,
-        button   = btn,
-        parent   = opts.parent,
-    }
-
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-        applyEnabled(setting)
-    end
-
-    attachHover(setting, self, { btn })
+    addSetting(self, opts, { type = "Button", button = btn }, row, hl, btn)
     return self
 end
 
@@ -738,11 +644,8 @@ function RichGroup:Color(opts)
     fill:SetPoint("TOPLEFT", 2, -2)
     fill:SetPoint("BOTTOMRIGHT", -2, 2)
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
+    local label = makeText(row, opts.label, 12, R.text)
     label:SetPoint("LEFT", swatch, "RIGHT", CHECKBOX_GAP, 0)
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
 
     makeBadges(self, row, label, opts)
 
@@ -766,35 +669,7 @@ function RichGroup:Color(opts)
         })
     end)
 
-    local setting = {
-        type      = "Color",
-        label     = opts.label,
-        desc      = opts.desc,
-        tooltip   = opts.tooltip,
-        note      = opts.note,
-        image     = opts.image,
-        imageSize = opts.imageSize,
-        warning   = opts.warning,
-        warningLevel = opts.warningLevel,
-        since     = opts.since,
-        row       = row,
-        rowHover  = hl,
-        button    = swatch,
-        parent    = opts.parent,
-        disabled  = opts.disabled,
-        refreshSelect = paint,
-    }
-    table.insert(self.settings, setting)
-    self.byLabel[opts.label] = setting
-
-    if opts.parent then
-        setting.parentSetting = self.byLabel[opts.parent]
-    end
-    if setting.disabled or opts.parent then
-        applyEnabled(setting)
-    end
-
-    attachHover(setting, self, { swatch })
+    addSetting(self, opts, { type = "Color", button = swatch, refreshSelect = paint }, row, hl, swatch)
     return self
 end
 
@@ -886,21 +761,7 @@ function RichGroup:ButtonRow(opts)
         btn:SetHitRectInsets(-gap / 2, -gap / 2, -(rowHeight - BUTTON_H) / 2, -(rowHeight - BUTTON_H) / 2)
         x = x + width + gap
 
-        local setting = {
-            type     = "Button",
-            label    = spec.label,
-            desc     = spec.desc,
-            tooltip  = spec.tooltip,
-            warning  = spec.warning,
-            since    = spec.since,
-            row      = row,
-            rowHover = hl,
-            button   = btn,
-            icon     = btn.icon,
-        }
-        table.insert(self.settings, setting)
-        self.byLabel[spec.label] = setting
-        attachHover(setting, self, { btn })
+        local setting = addSetting(self, spec, { type = "Button", button = btn, icon = btn.icon }, row, hl, btn)
         firstSetting = firstSetting or setting
     end
 
@@ -912,22 +773,32 @@ end
 
 -- ─── Label (read-only key-value info row) ─────────────────────────────────────
 
+-- A dim label on the left and its value on the right. Returns the value's text.
+local function fillKeyValue(frame, opts, valueColor)
+    makeText(frame, opts.label, 11, R.textDim):SetPoint("LEFT", 14, 0)
+    local value = makeText(frame, opts.value, 11, valueColor)
+    value:SetPoint("RIGHT", -8, 0)
+    return value
+end
+
+-- A small heading with a rule running off to the right of it.
+local function fillHeading(frame, name)
+    local label = makeText(frame, string.upper(name), 10, R.textDim)
+    label:SetPoint("BOTTOMLEFT", 14, 4)
+
+    local rule = frame:CreateTexture(nil, "ARTWORK")
+    rule:SetHeight(1)
+    rule:SetPoint("LEFT", label, "RIGHT", 8, 1)
+    rule:SetPoint("RIGHT", -8, 1)
+    rule:SetColorTexture(R.border[1], R.border[2], R.border[3], R.border[4])
+end
+
 function RichGroup:Label(opts)
     local frame = CreateFrame("Frame", nil, rowParent(self))
     frame:SetHeight(22)
     placeRow(self, frame)
 
-    local key = frame:CreateFontString(nil, "OVERLAY")
-    key:SetFont(R_FONT, 11, "")
-    key:SetPoint("LEFT", 14, 0)
-    key:SetTextColor(R.textDim[1], R.textDim[2], R.textDim[3])
-    key:SetText(opts.label)
-
-    local val = frame:CreateFontString(nil, "OVERLAY")
-    val:SetFont(R_FONT, 11, "")
-    val:SetPoint("RIGHT", -8, 0)
-    val:SetTextColor(R.accentLight[1], R.accentLight[2], R.accentLight[3])
-    val:SetText(opts.value)
+    fillKeyValue(frame, opts, R.accentLight)
 
     table.insert(self.settings, { row = frame, isSection = true })
     return self
@@ -1003,61 +874,34 @@ local function relayoutBottom(group)
     relayoutFill(group)
 end
 
-function RichGroup:BottomLabel(opts)
-    self.bottomSettings = self.bottomSettings or {}
-    local frame = CreateFrame("Frame", nil, self.content)
-    frame:SetHeight(22)
+local function addBottomRow(group, kind, height)
+    group.bottomSettings = group.bottomSettings or {}
+    local frame = CreateFrame(kind, nil, group.content)
+    frame:SetHeight(height)
 
-    local prev = self.bottomSettings[#self.bottomSettings]
+    local prev = group.bottomSettings[#group.bottomSettings]
     if prev then
         frame:SetPoint("TOPLEFT",  prev.row, "BOTTOMLEFT",  0, 0)
         frame:SetPoint("TOPRIGHT", prev.row, "BOTTOMRIGHT", 0, 0)
     end
+    table.insert(group.bottomSettings, { row = frame })
+    relayoutBottom(group)
+    return frame
+end
 
-    local key = frame:CreateFontString(nil, "OVERLAY")
-    key:SetFont(R_FONT, 11, "")
-    key:SetPoint("LEFT", 14, 0)
-    key:SetTextColor(R.textDim[1], R.textDim[2], R.textDim[3])
-    key:SetText(opts.label)
+function RichGroup:BottomLabel(opts)
+    local frame = addBottomRow(self, "Frame", 22)
 
-    local val = frame:CreateFontString(nil, "OVERLAY")
-    val:SetFont(R_FONT, 11, "")
-    val:SetPoint("RIGHT", -8, 0)
-    val:SetTextColor(R.accentLight[1], R.accentLight[2], R.accentLight[3])
-    val:SetText(opts.value)
-
-    table.insert(self.bottomSettings, { row = frame })
-    relayoutBottom(self)
+    fillKeyValue(frame, opts, R.accentLight)
     return self
 end
 
 function RichGroup:BottomLink(opts)
-    self.bottomSettings = self.bottomSettings or {}
-    local frame = CreateFrame("Button", nil, self.content)
-    frame:SetHeight(22)
+    local frame = addBottomRow(self, "Button", 22)
 
-    local prev = self.bottomSettings[#self.bottomSettings]
-    if prev then
-        frame:SetPoint("TOPLEFT",  prev.row, "BOTTOMLEFT",  0, 0)
-        frame:SetPoint("TOPRIGHT", prev.row, "BOTTOMRIGHT", 0, 0)
-    end
+    local hl = makeHighlight(frame)
 
-    local hl = frame:CreateTexture(nil, "BACKGROUND")
-    hl:SetAllPoints()
-    hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
-    hl:Hide()
-
-    local key = frame:CreateFontString(nil, "OVERLAY")
-    key:SetFont(R_FONT, 11, "")
-    key:SetPoint("LEFT", 14, 0)
-    key:SetTextColor(R.textDim[1], R.textDim[2], R.textDim[3])
-    key:SetText(opts.label)
-
-    local val = frame:CreateFontString(nil, "OVERLAY")
-    val:SetFont(R_FONT, 11, "")
-    val:SetPoint("RIGHT", -8, 0)
-    val:SetTextColor(R.accent[1], R.accent[2], R.accent[3])
-    val:SetText(opts.value)
+    local val = fillKeyValue(frame, opts, R.accent)
 
     frame:SetScript("OnEnter", function()
         val:SetTextColor(R.accentLight[1], R.accentLight[2], R.accentLight[3])
@@ -1070,9 +914,6 @@ function RichGroup:BottomLink(opts)
     frame:SetScript("OnClick", function()
         if opts.onClick then opts.onClick() end
     end)
-
-    table.insert(self.bottomSettings, { row = frame })
-    relayoutBottom(self)
     return self
 end
 
@@ -1081,46 +922,14 @@ end
 ---@param height number
 ---@return Frame
 function RichGroup:BottomFrame(height)
-    self.bottomSettings = self.bottomSettings or {}
-    local frame = CreateFrame("Frame", nil, self.content)
-    frame:SetHeight(height)
-
-    local prev = self.bottomSettings[#self.bottomSettings]
-    if prev then
-        frame:SetPoint("TOPLEFT",  prev.row, "BOTTOMLEFT",  0, 0)
-        frame:SetPoint("TOPRIGHT", prev.row, "BOTTOMRIGHT", 0, 0)
-    end
-
-    table.insert(self.bottomSettings, { row = frame })
-    relayoutBottom(self)
+    local frame = addBottomRow(self, "Frame", height)
     return frame
 end
 
 function RichGroup:BottomSection(name)
-    self.bottomSettings = self.bottomSettings or {}
-    local frame = CreateFrame("Frame", nil, self.content)
-    frame:SetHeight(28)
+    local frame = addBottomRow(self, "Frame", 28)
 
-    local prev = self.bottomSettings[#self.bottomSettings]
-    if prev then
-        frame:SetPoint("TOPLEFT",  prev.row, "BOTTOMLEFT",  0, 0)
-        frame:SetPoint("TOPRIGHT", prev.row, "BOTTOMRIGHT", 0, 0)
-    end
-
-    local label = frame:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 10, "")
-    label:SetPoint("BOTTOMLEFT", 14, 4)
-    label:SetText(string.upper(name))
-    label:SetTextColor(R.textDim[1], R.textDim[2], R.textDim[3])
-
-    local rule = frame:CreateTexture(nil, "ARTWORK")
-    rule:SetHeight(1)
-    rule:SetPoint("LEFT", label, "RIGHT", 8, 1)
-    rule:SetPoint("RIGHT", -8, 1)
-    rule:SetColorTexture(R.border[1], R.border[2], R.border[3], R.border[4])
-
-    table.insert(self.bottomSettings, { row = frame })
-    relayoutBottom(self)
+    fillHeading(frame, name)
     return self
 end
 
@@ -1143,17 +952,7 @@ function RichGroup:Section(name)
     frame:SetHeight(28)
     placeRow(self, frame)
 
-    local label = frame:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 10, "")
-    label:SetPoint("BOTTOMLEFT", 14, 4)
-    label:SetText(string.upper(name))
-    label:SetTextColor(R.textDim[1], R.textDim[2], R.textDim[3])
-
-    local rule = frame:CreateTexture(nil, "ARTWORK")
-    rule:SetHeight(1)
-    rule:SetPoint("LEFT", label, "RIGHT", 8, 1)
-    rule:SetPoint("RIGHT", -8, 1)
-    rule:SetColorTexture(R.border[1], R.border[2], R.border[3], R.border[4])
+    fillHeading(frame, name)
 
     table.insert(self.settings, { row = frame, isSection = true, name = name })
     return self
@@ -1292,22 +1091,12 @@ function RichGroup:Card(opts)
     row:SetHeight(32)
     placeRow(self, row)
 
-    local hl = row:CreateTexture(nil, "BACKGROUND")
-    hl:SetAllPoints()
-    hl:SetColorTexture(R.accent[1], R.accent[2], R.accent[3], 0.06)
-    hl:Hide()
+    local hl = makeHighlight(row)
 
-    local label = row:CreateFontString(nil, "OVERLAY")
-    label:SetFont(R_FONT, 12, "")
+    local label = makeText(row, opts.label, 12, R.text)
     label:SetPoint("LEFT", 14, 0)
-    label:SetTextColor(R.text[1], R.text[2], R.text[3])
-    label:SetText(opts.label)
 
-    local versionTag = row:CreateFontString(nil, "OVERLAY")
-    versionTag:SetFont(R_FONT, 10, "")
-    versionTag:SetPoint("RIGHT", -8, 0)
-    versionTag:SetTextColor(R.textFaint[1], R.textFaint[2], R.textFaint[3])
-    versionTag:SetText(opts.since and ("v" .. opts.since) or "")
+    makeText(row, opts.since and ("v" .. opts.since) or "", 10, R.textFaint):SetPoint("RIGHT", -8, 0)
 
     local source = opts.source
     local sourceGroup = opts.sourceGroup
@@ -1327,27 +1116,14 @@ function RichGroup:Card(opts)
     -- Mirror source fields so default-show (non-hover) on this group works.
     -- Includes the live checkbox/slider references and slider range so the
     -- About panel renders the correct toggle state and range, not a default.
-    local entry = {
-        type      = source.type,
-        label     = source.label,
-        desc      = source.desc,
-        tooltip   = source.tooltip,
-        note      = source.note,
-        image     = source.image,
-        imageSize = source.imageSize,
-        warning   = source.warning,
-        requires  = source.requires,
-        since     = source.since,
-        checkbox  = source.checkbox,
-        slider    = source.slider,
-        min       = source.min,
-        max       = source.max,
-        suffix    = source.suffix,
-        row       = row,
-        rowHover  = hl,
-        isCard    = true,
-    }
-    table.insert(self.settings, entry)
+    table.insert(self.settings, copyAboutFields(source, {
+        type     = source.type,
+        checkbox = source.checkbox,
+        slider   = source.slider,
+        row      = row,
+        rowHover = hl,
+        isCard   = true,
+    }))
     return self
 end
 

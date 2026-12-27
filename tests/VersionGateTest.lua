@@ -15,11 +15,10 @@ LuckyUtils = nil
 -- First copy loads: registers and runs. Loaded via dofile, so the host
 -- fallback makes it behave as the standalone addon.
 -- The gate keeps one frame for the self-healing listener.
-local healerEvents = {}
 CreateFrame = CreateFrame or function()
     return {
-        RegisterEvent = function(self, e) healerEvents[e] = true end,
-        UnregisterAllEvents = function() healerEvents = {} end,
+        RegisterEvent = function() end,
+        UnregisterAllEvents = function() end,
         SetScript = function(self, _, fn) fireHealer = fn end,
     }
 end
